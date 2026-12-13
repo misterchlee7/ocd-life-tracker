@@ -1,7 +1,7 @@
 import { state } from '../core/state.js';
 import { bootstrap, whoPill, fmtMoney, fmtMoneyShort, toast, pageHeaderHTML, icon } from '../core/ui.js';
 import { todayISO, shortDate, relativeDays, daysFromToday, periodFor, nextOccurrence } from '../core/dates.js';
-import { paymentFor, getAttentionItems, cadenceAnchorMonth, countsAsCashOut } from '../core/derive.js';
+import { paymentFor, getAttentionItems, cadenceAnchorMonth, pendingCashOutForMonth } from '../core/derive.js';
 import { escapeHTML } from '../core/text.js';
 
 const page = document.getElementById('page');
@@ -46,17 +46,11 @@ function render({ data, loading }) {
 
   // ── Summary numbers ──────────────────────────────────────────────────────
   const activeBills = data.bills.filter(b => !b.archived);
-  // Cash out only — a bill charged to a credit card is already inside that card's
-  // own statement-payment row, so counting it here too would double count.
-  let pendingMonth = 0;
-  for (const b of activeBills) {
-    if (!countsAsCashOut(b)) continue;
-    const period = periodFor(`${month}-01`, b.frequency);
-    const p = paymentFor(data, b.id, period);
-    if (p && p.pending_amount > 0 && p.status !== 'paid' && p.status !== 'skipped') {
-      pendingMonth += p.pending_amount;
-    }
-  }
+  // Shared with the Bills summary card + mobile strip. Month-anchored, so a
+  // non-monthly bill only counts in the month its cadence actually lands on,
+  // and cash-out only, so a card-charged bill is not counted here as well as
+  // inside its card's statement-payment row.
+  const pendingMonth = pendingCashOutForMonth(data, month).total;
 
   const activeSubs = data.subscriptions.filter(s => !s.archived && s.status !== 'cancelled');
   const monthlySubs = activeSubs.reduce((a, s) => a + monthlyEquivalent(s), 0);

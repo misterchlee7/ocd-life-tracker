@@ -8,7 +8,7 @@ import {
   monthNavClass, monthNavLabelHTML, monthBannerHTML,
 } from '../core/ui.js';
 import { periodFor, todayISO } from '../core/dates.js';
-import { paymentFor, statusForRow, billStatusDisplay, tallyMonthMatches, countsAsCashOut } from '../core/derive.js';
+import { paymentFor, statusForRow, billStatusDisplay, tallyMonthMatches, countsAsCashOut, pendingCashOutForMonth } from '../core/derive.js';
 import { schedulePending, recordPaid, recordSkip, setPaidAmount, markCardUsed, clearPayment } from '../core/actions.js';
 import { escapeHTML as escape, BILL_TYPE_LABELS, FREQ_LABELS } from '../core/text.js';
 
@@ -48,24 +48,20 @@ function filteredBills(data) {
 
 function summaryStripHTML(data) {
   const active = data.bills.filter(b => !b.archived);
-  // Cash out only — a bill charged to a credit card is already inside that card's
-  // own statement-payment row, so counting it here too would double count.
-  let pending = 0, paid = 0, needsConfirm = 0;
+  // Month-anchored and cash-out only; see pendingCashOutForMonth.
+  const pending = pendingCashOutForMonth(data, ui.month).total;
+  let paid = 0, needsConfirm = 0;
 
   for (const b of active) {
     const { status, payment } = statusForRow(data, b, ui.month);
-    if (!countsAsCashOut(b)) {
-      if (status === 'needs_confirm') needsConfirm++;
-      continue;
-    }
-    if (payment?.pending_amount > 0 && status !== 'paid' && status !== 'skipped' &&
-        tallyMonthMatches(data, b, ui.month)) {
-      pending += payment.pending_amount;
-    }
+    // Paid is a cash-out figure too, so a card-charged bill is excluded from it.
+    // needsConfirm is a COUNT of work outstanding, not money — a carded bill
+    // still has to be confirmed, so it is counted regardless of funding.
+    if (status === 'needs_confirm') needsConfirm++;
+    if (!countsAsCashOut(b)) continue;
     if (status === 'paid' && payment?.paid_amount != null && tallyMonthMatches(data, b, ui.month)) {
       paid += payment.paid_amount;
     }
-    if (status === 'needs_confirm') needsConfirm++;
   }
 
   return `

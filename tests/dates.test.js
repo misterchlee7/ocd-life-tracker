@@ -9,7 +9,8 @@ import {
 import { upsertBill } from '../js/core/actions.js';
 import {
   yearProgress, statusForRow, cadenceAnchorMonth, rotation, getAttentionItems,
-  dueMonthInfo, billStatusDisplay, tallyMonthMatches, latestSnapshot, applySnapshot,
+  dueMonthInfo, billStatusDisplay, tallyMonthMatches, pendingCashOutForMonth,
+  latestSnapshot, applySnapshot,
   snapshotAt, balanceSeries, seriesDelta,
   warrantyStatus, subMonthlyCost, subMonthlyNet, subMonthlySubsidy,
   countsAsCashOut, subsidySource,
@@ -404,6 +405,93 @@ test('tallyMonthMatches: phase-aligns to payment history like billStatusDisplay 
   assert.equal(tallyMonthMatches(data, bill, '2026-12'), false);
 });
 
+// ---------- derive: pendingCashOutForMonth ----------
+
+test('pendingCashOutForMonth: sums what is still owed in the viewed month, with who breakdown', () => {
+  const data = {
+    bills: [
+      { id: 'rent', brand: 'Chase', name: 'Rent', who: 'joint', frequency: 'monthly' },
+      { id: 'phone', brand: 'AT&T', name: 'Phone', who: 'chang', frequency: 'monthly' },
+    ],
+    payments: [
+      { bill_id: 'rent', period: '2026-05', status: 'unpaid', pending_amount: 3200 },
+      { bill_id: 'phone', period: '2026-05', status: 'scheduled', pending_amount: 90 },
+    ],
+  };
+  const res = pendingCashOutForMonth(data, '2026-05');
+  assert.equal(res.total, 3290);
+  assert.deepEqual(res.byWho, { chang: 90, kiju: 0, joint: 3200 });
+  assert.deepEqual(res.items.map(i => i.bill.id), ['rent', 'phone']);
+  assert.deepEqual(res.items.map(i => i.amount), [3200, 90]);
+});
+
+test('pendingCashOutForMonth: a non-monthly bill counts ONLY in its due month, not every month of its period', () => {
+  // The Dashboard regression this derivation exists to prevent: its inline copy
+  // of this loop had no tallyMonthMatches() guard, so one quarterly/annual
+  // payment record tallied into every calendar month its period spanned and the
+  // Dashboard reported a bigger pending figure than the Bills page.
+  const data = {
+    bills: [
+      { id: 'rent', brand: 'Chase', name: 'Rent', who: 'joint', frequency: 'monthly' },
+      { id: 'water', brand: 'Austin', name: 'Water', who: 'joint', frequency: 'quarterly' },
+      { id: 'ins', brand: 'Geico', name: 'Auto', who: 'chang', frequency: 'annual' },
+    ],
+    payments: [
+      { bill_id: 'rent', period: '2026-11', status: 'unpaid', pending_amount: 3200 },
+      { bill_id: 'rent', period: '2026-12', status: 'unpaid', pending_amount: 3200 },
+      // Quarterly, anchored to Oct (2026-Q4 runs Oct–Dec)
+      { bill_id: 'water', period: '2026-Q4', status: 'scheduled', pending_amount: 450,
+        scheduled_date: '2026-10-15' },
+      // Annual, anchored to Mar by last year's payment (2026 period runs Jan–Dec)
+      { bill_id: 'ins', period: '2026', status: 'unpaid', pending_amount: 1850 },
+      { bill_id: 'ins', period: '2025', status: 'paid', pending_amount: 1800,
+        paid_amount: 1800, paid_date: '2025-03-20' },
+    ],
+  };
+  // Nov and Dec are inside both multi-month periods but are neither due month
+  assert.equal(pendingCashOutForMonth(data, '2026-11').total, 3200);
+  assert.equal(pendingCashOutForMonth(data, '2026-12').total, 3200);
+  // Each lands exactly once, in its own due month
+  assert.equal(pendingCashOutForMonth(data, '2026-10').total, 450);
+  assert.equal(pendingCashOutForMonth(data, '2026-03').total, 1850);
+});
+
+test('pendingCashOutForMonth: skips paid, skipped, archived, and zero-amount bills', () => {
+  const data = {
+    bills: [
+      { id: 'owed', brand: 'A', name: 'Owed', who: 'joint', frequency: 'monthly' },
+      { id: 'paid', brand: 'B', name: 'Paid', who: 'joint', frequency: 'monthly' },
+      { id: 'skip', brand: 'C', name: 'Skipped', who: 'joint', frequency: 'monthly' },
+      { id: 'zero', brand: 'D', name: 'Zero', who: 'joint', frequency: 'monthly' },
+      { id: 'none', brand: 'E', name: 'No record', who: 'joint', frequency: 'monthly' },
+      { id: 'arch', brand: 'F', name: 'Archived', who: 'joint', frequency: 'monthly', archived: true },
+    ],
+    payments: [
+      { bill_id: 'owed', period: '2026-05', status: 'unpaid', pending_amount: 100 },
+      { bill_id: 'paid', period: '2026-05', status: 'paid', pending_amount: 200, paid_amount: 200 },
+      { bill_id: 'skip', period: '2026-05', status: 'skipped', pending_amount: 300, paid_amount: 0 },
+      { bill_id: 'zero', period: '2026-05', status: 'unpaid', pending_amount: 0 },
+      { bill_id: 'arch', period: '2026-05', status: 'unpaid', pending_amount: 400 },
+    ],
+  };
+  const res = pendingCashOutForMonth(data, '2026-05');
+  assert.equal(res.total, 100);
+  assert.deepEqual(res.items.map(i => i.bill.id), ['owed']);
+});
+
+test('pendingCashOutForMonth: still owed after the scheduled→needs_confirm auto-advance', () => {
+  // Scheduled with a payment day already past — statusForRow advances it to
+  // needs_confirm, which is not yet confirmed paid, so the money is still out.
+  const data = {
+    bills: [{ id: 'b1', brand: 'A', name: 'Mortgage', who: 'joint', frequency: 'monthly' }],
+    payments: [{ bill_id: 'b1', period: '2020-01', status: 'scheduled',
+      pending_amount: 2400, scheduled_date: '2020-01-05' }],
+  };
+  const res = pendingCashOutForMonth(data, '2020-01');
+  assert.equal(res.total, 2400);
+  assert.equal(res.items[0].status, 'needs_confirm');
+});
+
 // ---------- derive: getAttentionItems (non_renewing subscriptions) ----------
 
 // Local-date version — toISOString() is UTC and can be a day off near midnight
@@ -790,6 +878,49 @@ test('subMonthlySubsidy: legacy billed_to data still computes a subsidy', () => 
 test('subMonthlySubsidy: a subscription with no subsidy source is not subsidized', () => {
   assert.equal(subMonthlySubsidy({ amount: 22.99, frequency: 'monthly' }), 0);
   assert.equal(subMonthlyNet({ amount: 22.99, frequency: 'monthly' }), 22.99);
+});
+
+test('pendingCashOutForMonth: a carded bill is excluded from total and reported in carded', () => {
+  // The shared derivation owns BOTH rules — month anchoring and the funding
+  // exclusion. A bill charged to a card sits inside that card's statement
+  // payment, so counting it in `total` as well would double count; it must
+  // still be reported, not dropped.
+  const data = {
+    bills: [
+      { id: 'cash1', who: 'joint', frequency: 'monthly', day: 1 },
+      { id: 'card1', who: 'chang', frequency: 'monthly', day: 2, funded_by: 'card' },
+    ],
+    payments: [
+      { bill_id: 'cash1', period: '2026-06', status: 'scheduled', pending_amount: 100 },
+      { bill_id: 'card1', period: '2026-06', status: 'scheduled', pending_amount: 40 },
+    ],
+  };
+  const r = pendingCashOutForMonth(data, '2026-06');
+  assert.equal(r.total, 100);
+  assert.equal(r.carded, 40);
+  assert.equal(r.byWho.chang, 0, 'carded money must not land in the who breakdown');
+  assert.equal(r.byWho.joint, 100);
+  assert.deepEqual(r.items.map(i => i.bill.id), ['cash1']);
+  assert.deepEqual(r.cardedItems.map(i => i.bill.id), ['card1']);
+});
+
+test('pendingCashOutForMonth: total + carded accounts for every pending bill', () => {
+  const data = {
+    bills: [
+      { id: 'a', who: 'joint', frequency: 'monthly', day: 1 },
+      { id: 'b', who: 'chang', frequency: 'monthly', day: 2, funded_by: 'card' },
+      { id: 'c', who: 'kiju', frequency: 'monthly', day: 3, funded_by: 'cash' },
+    ],
+    payments: [
+      { bill_id: 'a', period: '2026-06', status: 'scheduled', pending_amount: 10 },
+      { bill_id: 'b', period: '2026-06', status: 'scheduled', pending_amount: 20 },
+      { bill_id: 'c', period: '2026-06', status: 'unpaid', pending_amount: 30 },
+    ],
+  };
+  const r = pendingCashOutForMonth(data, '2026-06');
+  assert.equal(r.total + r.carded, 60, 'nothing may vanish between the two buckets');
+  assert.equal(r.total, 40);
+  assert.equal(r.carded, 20);
 });
 
 // ---------- upsertBill ----------

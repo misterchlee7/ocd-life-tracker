@@ -6,7 +6,7 @@ import {
   icon, pageHeaderHTML,
 } from '../core/ui.js';
 import { periodFor, todayISO, shortDate, daysFromToday, nextOccurrence, FREQUENCIES } from '../core/dates.js';
-import { paymentFor, yearProgress, rotation, needsConfirm, statusForRow, billStatusDisplay, tallyMonthMatches, countsAsCashOut } from '../core/derive.js';
+import { paymentFor, yearProgress, rotation, needsConfirm, statusForRow, billStatusDisplay, tallyMonthMatches, countsAsCashOut, pendingCashOutForMonth } from '../core/derive.js';
 import { schedulePending, recordPaid, recordSkip, setPaidAmount, markCardUsed, clearPayment, upsertBill } from '../core/actions.js';
 import {
   escapeHTML as escape, escapeAttr,
@@ -175,9 +175,10 @@ function summaryHTML(data) {
   // pendingMonth/paidMonth are CASH OUT only — amounts charged to a credit card are
   // already inside that card's own statement-payment row, so counting them here too
   // would double count. They are tracked separately and shown as a muted line.
-  let pendingMonth = 0, pendingByWho = { chang: 0, kiju: 0, joint: 0 };
+  const pending = pendingCashOutForMonth(data, ui.month);
+  const pendingMonth = pending.total, pendingByWho = pending.byWho, pendingCarded = pending.carded;
   let paidMonth = 0, paidByWho = { chang: 0, kiju: 0, joint: 0 };
-  let pendingCarded = 0, paidCarded = 0;
+  let paidCarded = 0;
   let needsConfirmCount = 0, needsConfirmAmt = 0;
   const rewardsByUnit = {};
   let ccCount = 0;
@@ -185,15 +186,7 @@ function summaryHTML(data) {
 
   for (const b of filtered) {
     const { status, payment } = statusForRow(data, b, ui.month);
-    if (payment && payment.pending_amount > 0 && status !== 'paid' && status !== 'skipped' &&
-        tallyMonthMatches(data, b, ui.month)) {
-      if (countsAsCashOut(b)) {
-        pendingMonth += payment.pending_amount;
-        pendingByWho[b.who] = (pendingByWho[b.who] || 0) + payment.pending_amount;
-      } else {
-        pendingCarded += payment.pending_amount;
-      }
-    }
+
     if (status === 'paid' && payment?.paid_amount != null && tallyMonthMatches(data, b, ui.month)) {
       if (countsAsCashOut(b)) {
         paidMonth += payment.paid_amount;
@@ -992,13 +985,11 @@ function showBreakdownModal(data, type) {
   let items = [];
 
   if (type === 'pending') {
-    for (const b of filtered) {
-      const { status, payment } = statusForRow(data, b, ui.month);
-      if (payment && payment.pending_amount > 0 && status !== 'paid' && status !== 'skipped' &&
-          tallyMonthMatches(data, b, ui.month)) {
-        items.push({ name: `${b.brand ? b.brand + ' ' : ''}${b.name}`, amount: payment.pending_amount, who: b.who, carded: !countsAsCashOut(b) });
-      }
-    }
+    const p = pendingCashOutForMonth(data, ui.month);
+    const label = ({ bill, amount, who }, carded) => ({
+      name: `${bill.brand ? bill.brand + ' ' : ''}${bill.name}`, amount, who, carded,
+    });
+    items = [...p.items.map(e => label(e, false)), ...p.cardedItems.map(e => label(e, true))];
     items.sort((a, b) => b.amount - a.amount);
   } else {
     for (const b of filtered) {

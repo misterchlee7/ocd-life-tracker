@@ -161,6 +161,55 @@ export function tallyMonthMatches(data, bill, monthISO) {
   return info.dueMonthIdx === Number(monthISO.slice(5, 7)) - 1;
 }
 
+// The "Pending this month" cash-out figure for monthISO (YYYY-MM): every active
+// bill with money still owed whose cadence actually lands in that month.
+//
+// Single source of truth for the Bills summary card, the Bills pending
+// breakdown modal, the mobile summary strip, and the Dashboard summary — they
+// used to each re-derive it inline, and the Dashboard's copy was missing the
+// tallyMonthMatches() guard, so a scheduled quarterly/annual bill tallied into
+// every calendar month its period spans and the Dashboard reported a larger
+// pending figure than the Bills page for the same month.
+//
+// Status comes from statusForRow (so the scheduled → needs_confirm auto-advance
+// is applied); paid/skipped bills are no longer owed and drop out.
+//
+// "Cash out" is literal: bills charged to a credit card are already inside that
+// card's own statement-payment row (countsAsCashOut), so they are kept out of
+// `total` and reported separately as `carded` rather than dropped — callers
+// surface that figure so an excluded amount is always visible.
+//
+// Returns { total, byWho, items, carded, cardedItems } — entries carry the bill
+// itself so callers do their own display formatting.
+export function pendingCashOutForMonth(data, monthISO) {
+  const items = [];
+  const cardedItems = [];
+  const byWho = { chang: 0, kiju: 0, joint: 0 };
+  let total = 0;
+  let carded = 0;
+
+  for (const bill of (data.bills || []).filter(b => !b.archived)) {
+    const { status, payment } = statusForRow(data, bill, monthISO);
+    if (!payment || !(payment.pending_amount > 0)) continue;
+    if (status === 'paid' || status === 'skipped') continue;
+    if (!tallyMonthMatches(data, bill, monthISO)) continue;
+
+    const amount = payment.pending_amount;
+    const entry = { bill, payment, status, amount, who: bill.who };
+
+    if (!countsAsCashOut(bill)) {
+      carded += amount;
+      cardedItems.push(entry);
+      continue;
+    }
+    total += amount;
+    byWho[bill.who] = (byWho[bill.who] || 0) + amount;
+    items.push(entry);
+  }
+
+  return { total, byWho, items, carded, cardedItems };
+}
+
 // Derived warranty status. `claimed_date` (warranty used/redeemed) wins over
 // expiry — a fulfilled warranty is no longer valid whatever its expiry date says.
 export function warrantyStatus(w, todayStr = todayISO()) {
