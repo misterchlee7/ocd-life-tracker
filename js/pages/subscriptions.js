@@ -1,7 +1,7 @@
 import { state, uid } from '../core/state.js';
 import { bootstrap, isMobile, whoPill, fmtMoney, fmtMoneyShort, toast, WHO_LABEL, positionMenu, confirmModal, closeOnEscape, icon, pageHeaderHTML } from '../core/ui.js';
 import { todayISO, shortDate, relativeDays, daysFromToday, monthsPerCycle } from '../core/dates.js';
-import { subMonthlyCost as monthlyCost, subMonthlyNet as monthlyNet, subMonthlySubsidy as monthlySubsidy } from '../core/derive.js';
+import { subMonthlyCost as monthlyCost, subMonthlyNet as monthlyNet, subMonthlySubsidy as monthlySubsidy, subsidySource } from '../core/derive.js';
 import {
   escapeHTML, escapeAttr, truncate, FREQ_LABELS,
   SUB_CATEGORIES as CATEGORIES, SUB_CAT_LABELS as CAT_LABELS,
@@ -49,7 +49,7 @@ function filterSubs(data) {
     if (ui.who !== 'all' && s.who !== ui.who) return false;
     if (ui.category !== 'all' && s.category !== ui.category) return false;
     if (ui.status !== 'all' && s.status !== ui.status) return false;
-    if (q && !(`${s.name} ${s.billed_to || ''} ${s.notes || ''}`.toLowerCase().includes(q))) return false;
+    if (q && !(`${s.name} ${subsidySource(s) || ''} ${s.notes || ''}`.toLowerCase().includes(q))) return false;
     return true;
   });
 }
@@ -61,7 +61,7 @@ function filterCancelled(data) {
     if (s.status !== 'cancelled') return false;
     if (ui.who !== 'all' && s.who !== ui.who) return false;
     if (ui.category !== 'all' && s.category !== ui.category) return false;
-    if (q && !(`${s.name} ${s.billed_to || ''} ${s.notes || ''}`.toLowerCase().includes(q))) return false;
+    if (q && !(`${s.name} ${subsidySource(s) || ''} ${s.notes || ''}`.toLowerCase().includes(q))) return false;
     return true;
   });
 }
@@ -97,7 +97,7 @@ function render({ data, loading }) {
 
   const active = data.subscriptions.filter(s => !s.archived && s.status !== 'cancelled');
   const grossMonthly = active.reduce((a, s) => a + monthlyCost(s), 0);
-  const subsidizedSubs = active.filter(s => s.billed_to && s.billed_to.trim());
+  const subsidizedSubs = active.filter(s => subsidySource(s));
   const subsidizedMonthly = subsidizedSubs.reduce((a, s) => a + monthlySubsidy(s), 0);
   const netMonthly = grossMonthly - subsidizedMonthly;
 
@@ -310,7 +310,7 @@ function cancelledRowHTML(s) {
       <td><b>${escapeHTML(s.name)}</b></td>
       <td>${whoPill(s.who)}</td>
       <td>${CAT_LABELS[s.category] || s.category || '—'}</td>
-      <td class="note-cell" data-subsidized-sub-id="${s.id}" title="${escapeAttr(s.billed_to || '')}">${truncate(s.billed_to || '', 28)}</td>
+      <td class="note-cell" data-subsidized-sub-id="${s.id}" title="${escapeAttr(subsidySource(s) || '')}">${truncate(subsidySource(s) || '', 28)}</td>
       <td>${fmtMoney(s.amount)}</td>
       <td>${FREQ_LABELS[s.frequency] || s.frequency}</td>
       <td class="note-cell" data-note-sub-id="${s.id}" title="${escapeAttr(s.notes || '')}">${truncate(s.notes || '', 32)}</td>
@@ -337,8 +337,8 @@ function subRowHTML(s) {
       <td><b>${escapeHTML(s.name)}</b>${subsidizedBadge(s)}</td>
       <td>${whoPill(s.who)}</td>
       <td class="status-cell" data-cat-sub-id="${s.id}">${CAT_LABELS[s.category] || s.category || '—'}</td>
-      <td class="note-cell" data-subsidized-sub-id="${s.id}" title="${escapeAttr(s.billed_to || '')}">${truncate(s.billed_to || '', 28)}</td>
-      <td class="num editable-cell" data-subsidy-amt-id="${s.id}">${s.billed_to && s.subsidized_amount != null ? fmtMoney(s.subsidized_amount) : s.billed_to ? '<span class="muted">Full</span>' : '—'}</td>
+      <td class="note-cell" data-subsidized-sub-id="${s.id}" title="${escapeAttr(subsidySource(s) || '')}">${truncate(subsidySource(s) || '', 28)}</td>
+      <td class="num editable-cell" data-subsidy-amt-id="${s.id}">${subsidySource(s) && s.subsidized_amount != null ? fmtMoney(s.subsidized_amount) : subsidySource(s) ? '<span class="muted">Full</span>' : '—'}</td>
       <td>${fmtMoney(s.amount)}</td>
       <td>${FREQ_LABELS[s.frequency] || s.frequency}</td>
       <td>${fmtMoney(monthlyNet(s))}</td>
@@ -526,7 +526,7 @@ function wireInteractions() {
       if (td.querySelector('input')) return;
       const subId = td.dataset.subsidyAmtId;
       const sub = state.get().data?.subscriptions.find(s => s.id === subId);
-      if (!sub || !sub.billed_to) return;
+      if (!sub || !subsidySource(sub)) return;
       const current = sub.subsidized_amount ?? '';
       td.innerHTML = '';
       const input = document.createElement('input');
@@ -568,7 +568,7 @@ function wireInteractions() {
       const subId = td.dataset.subsidizedSubId;
       const sub = state.get().data?.subscriptions.find(s => s.id === subId);
       if (!sub) return;
-      const current = sub.billed_to || '';
+      const current = subsidySource(sub) || '';
       td.innerHTML = '';
       const input = document.createElement('input');
       input.className = 'note-input';
@@ -583,7 +583,7 @@ function wireInteractions() {
         if (val !== current) {
           state.mutate(d => {
             const s = d.subscriptions.find(x => x.id === subId);
-            if (s) s.billed_to = val;
+            if (s) { s.subsidized_by = val; delete s.billed_to; }
           }, `edit subsidized by: ${sub.name}${val ? ` → ${val}` : ''}`);
         } else {
           render(state.get());
@@ -686,7 +686,7 @@ function handleMenuAction(id, act) {
 function openSubForm(existing) {
   const isEdit = !!existing;
   const s = existing || {
-    id: uid(), name: '', who: 'chang', category: 'streaming', billed_to: '',
+    id: uid(), name: '', who: 'chang', category: 'entertainment', subsidized_by: '',
     subsidized_amount: null, amount: 0, frequency: 'monthly', next_renewal: todayISO(), status: 'active',
     trial_ends: null, covered_by_perk_id: null, archived: false, notes: '',
   };
@@ -708,7 +708,7 @@ function openSubForm(existing) {
             ${CATEGORIES.map(c => `<option value="${c}" ${s.category === c ? 'selected' : ''}>${CAT_LABELS[c]}</option>`).join('')}
           </select>
         </label>
-        <label class="field"><span>Subsidized by</span><input id="f-billed" value="${escapeAttr(s.billed_to || '')}" placeholder="e.g. Amex Platinum streaming credit"/></label>
+        <label class="field"><span>Subsidized by</span><input id="f-billed" value="${escapeAttr(subsidySource(s) || '')}" placeholder="e.g. Amex Platinum streaming credit"/></label>
         <label class="field"><span>Subsidy amount ($)</span><input id="f-subsidy-amt" type="number" step="0.01" min="0" value="${s.subsidized_amount ?? ''}" placeholder="Blank = full amount"/></label>
         <label class="field"><span>Amount ($)</span><input id="f-amount" type="number" step="0.01" value="${s.amount ?? 0}"/></label>
         <label class="field"><span>Frequency</span>
@@ -743,7 +743,7 @@ function openSubForm(existing) {
       name: el.querySelector('#f-name').value.trim(),
       who: el.querySelector('#f-who-in').value,
       category: el.querySelector('#f-cat').value,
-      billed_to: el.querySelector('#f-billed').value.trim(),
+      subsidized_by: el.querySelector('#f-billed').value.trim(),
       subsidized_amount: subsidyRaw === '' ? null : Number(subsidyRaw),
       amount: Number(el.querySelector('#f-amount').value) || 0,
       frequency: el.querySelector('#f-freq').value,
@@ -757,9 +757,16 @@ function openSubForm(existing) {
     state.mutate(d => {
       if (isEdit) {
         const idx = d.subscriptions.findIndex(x => x.id === s.id);
-        if (idx >= 0) d.subscriptions[idx] = { ...d.subscriptions[idx], ...patch };
+        // Patch-merge, then drop the pre-rename key so editing a row completes its
+        // migration to subsidized_by instead of leaving a shadowed duplicate behind.
+        if (idx >= 0) {
+          d.subscriptions[idx] = { ...d.subscriptions[idx], ...patch };
+          delete d.subscriptions[idx].billed_to;
+        }
       } else {
-        d.subscriptions.push({ ...s, ...patch });
+        const created = { ...s, ...patch };
+        delete created.billed_to;
+        d.subscriptions.push(created);
       }
     }, isEdit ? `edit subscription: ${patch.name}` : `add subscription: ${patch.name}`);
 
@@ -769,7 +776,7 @@ function openSubForm(existing) {
 }
 
 function subsidizedBadge(s) {
-  if (!s.billed_to) return '';
+  if (!subsidySource(s)) return '';
   const label = s.subsidized_amount != null ? `${fmtMoneyShort(s.subsidized_amount)} covered` : 'Subsidized';
   return ` <span class="badge-subsidized">${label}</span>`;
 }

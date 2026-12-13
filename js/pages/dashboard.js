@@ -1,7 +1,7 @@
 import { state } from '../core/state.js';
 import { bootstrap, whoPill, fmtMoney, fmtMoneyShort, toast, pageHeaderHTML, icon } from '../core/ui.js';
 import { todayISO, shortDate, relativeDays, daysFromToday, periodFor, nextOccurrence } from '../core/dates.js';
-import { paymentFor, getAttentionItems, cadenceAnchorMonth } from '../core/derive.js';
+import { paymentFor, getAttentionItems, cadenceAnchorMonth, countsAsCashOut } from '../core/derive.js';
 import { escapeHTML } from '../core/text.js';
 
 const page = document.getElementById('page');
@@ -46,8 +46,11 @@ function render({ data, loading }) {
 
   // ── Summary numbers ──────────────────────────────────────────────────────
   const activeBills = data.bills.filter(b => !b.archived);
+  // Cash out only — a bill charged to a credit card is already inside that card's
+  // own statement-payment row, so counting it here too would double count.
   let pendingMonth = 0;
   for (const b of activeBills) {
+    if (!countsAsCashOut(b)) continue;
     const period = periodFor(`${month}-01`, b.frequency);
     const p = paymentFor(data, b.id, period);
     if (p && p.pending_amount > 0 && p.status !== 'paid' && p.status !== 'skipped') {
@@ -123,7 +126,7 @@ function summaryHTML({ pendingMonth, monthlySubs, perksAvailable, upcomingVestin
       <div class="card">
         <div class="label">Pending bills this month</div>
         <div class="value">${fmtMoney(pendingMonth)}</div>
-        <div class="sub">scheduled / unpaid</div>
+        <div class="sub">scheduled / unpaid · cash out</div>
       </div>
       <div class="card">
         <div class="label">Subscriptions / mo</div>

@@ -1,7 +1,7 @@
 import { state } from '../core/state.js';
 import { bootstrap, showBottomSheet, whoPill, fmtMoney, fmtMoneyShort, toast, icon } from '../core/ui.js';
 import { todayISO, shortDate, relativeDays, daysFromToday, monthsPerCycle } from '../core/dates.js';
-import { subMonthlyCost as monthlyCost, subMonthlyNet as monthlyNet, subMonthlySubsidy as monthlySubsidy } from '../core/derive.js';
+import { subMonthlyCost as monthlyCost, subMonthlyNet as monthlyNet, subMonthlySubsidy as monthlySubsidy, subsidySource } from '../core/derive.js';
 import { escapeHTML, SUB_STATUS_LABELS as STATUS_LABELS, SUB_CAT_LABELS as CAT_LABELS } from '../core/text.js';
 
 const page = document.getElementById('page');
@@ -100,7 +100,7 @@ function subCardHTML(sub) {
   const renewalText = renewal
     ? `<span class="${urgCls}">${sub.status === 'non_renewing' ? 'Ends ' : ''}${shortDate(renewal)}</span> <span style="color:var(--text-muted);font-size:11px">${relativeDays(renewal)}</span>`
     : '—';
-  const subsidyBadge = sub.billed_to
+  const subsidyBadge = subsidySource(sub)
     ? `<span class="pill type tiny" style="background:#eef6ff;color:#3b6fa8;border-color:#c2d8f0">${sub.subsidized_amount != null ? fmtMoneyShort(sub.subsidized_amount) + ' covered' : 'Subsidized'}</span>`
     : '';
 

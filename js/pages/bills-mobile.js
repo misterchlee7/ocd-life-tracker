@@ -8,7 +8,7 @@ import {
   monthNavClass, monthNavLabelHTML, monthBannerHTML,
 } from '../core/ui.js';
 import { periodFor, todayISO } from '../core/dates.js';
-import { paymentFor, statusForRow, billStatusDisplay, tallyMonthMatches } from '../core/derive.js';
+import { paymentFor, statusForRow, billStatusDisplay, tallyMonthMatches, countsAsCashOut } from '../core/derive.js';
 import { schedulePending, recordPaid, recordSkip, setPaidAmount, markCardUsed, clearPayment } from '../core/actions.js';
 import { escapeHTML as escape, BILL_TYPE_LABELS, FREQ_LABELS } from '../core/text.js';
 
@@ -48,10 +48,16 @@ function filteredBills(data) {
 
 function summaryStripHTML(data) {
   const active = data.bills.filter(b => !b.archived);
+  // Cash out only — a bill charged to a credit card is already inside that card's
+  // own statement-payment row, so counting it here too would double count.
   let pending = 0, paid = 0, needsConfirm = 0;
 
   for (const b of active) {
     const { status, payment } = statusForRow(data, b, ui.month);
+    if (!countsAsCashOut(b)) {
+      if (status === 'needs_confirm') needsConfirm++;
+      continue;
+    }
     if (payment?.pending_amount > 0 && status !== 'paid' && status !== 'skipped' &&
         tallyMonthMatches(data, b, ui.month)) {
       pending += payment.pending_amount;

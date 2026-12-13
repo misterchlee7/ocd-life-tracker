@@ -113,6 +113,12 @@ Represents a recurring bill or credit card. One row per bill. Payment history li
   "next_due_date": "2026-05-01",     // optional override for non-monthly bills; otherwise derived
   "auto_pay": false,
   "archived": false,
+  "funded_by": "card",            // optional. "card" = this bill is charged to a credit card that is
+                                  //   itself tracked as a bill row here, so its amount is already inside
+                                  //   that card's statement payment. Excluded from cash-out totals to
+                                  //   avoid double counting. Omitted/"cash" = paid directly from
+                                  //   cash/checking/ACH, i.e. real money leaving an account. See
+                                  //   "Funding source + cash-out" below.
   "due_date": "2026-11-01",       // optional one-time due date shown as a badge under the bill name
   "notes": "",
 
@@ -130,6 +136,39 @@ Represents a recurring bill or credit card. One row per bill. Payment history li
   }
 }
 ```
+
+### Funding source + cash-out
+
+`funded_by` answers exactly one question: **is this row's amount already contained inside another
+row on the Bills page?** It is not a general "payment method" field.
+
+| Row | `funded_by` | In cash-out totals? |
+|---|---|---|
+| Mortgage, ACH from checking | omitted | ✓ yes |
+| A credit card's statement payment | omitted | ✓ yes |
+| Verizon, charged to a credit card | `"card"` | ✗ no — already inside a card row |
+
+Checking, ACH, debit, autopay-from-bank, Zelle, check and cash are all *terminal* — the money
+leaves and appears nowhere else — so they need no distinguishing and all map to omitted. Only
+card-vs-not matters.
+
+**Values:** `"card"` or omitted (equivalently `"cash"`). The value is deliberately a string, not a
+boolean, so it can later hold a specific CC bill `id` under the rule *"unrecognized value = a bill
+id"* — enabling per-card reconciliation for some rows while others stay at plain `"card"`, with no
+migration. `countsAsCashOut()` in derive.js is the single reader.
+
+**The one assumption:** every credit card you charge bills to must exist as a bill row, or tagging a
+bill `"card"` drops that money from cash-out with nothing absorbing it — a silent under-count.
+
+**Not per-period.** Funding lives on `Bill`, not `PaymentRecord`, because the *pending* side needs it
+too (you must know a scheduled amount is carded before it is paid). A one-off (a normally-ACH bill
+paid by card once) therefore skews that month by one bill. Accepted tradeoff.
+
+**Scope of the number.** Because subscriptions are a separate array and never entered the Bills
+totals, a card-charged subscription is already counted exactly once — inside its card's statement
+payment — and needs no tagging. A subscription that debits *checking* directly is real cash out that
+no Bills row covers, so the honest name for the figure is **"cash out from tracked bills"**, not
+"all cash leaving checking".
 
 ## `PaymentRecord`
 
@@ -192,8 +231,10 @@ One per period per perk, tracking status.
   "name": "Adobe Creative Cloud",
   "who": "chang",
   "category": "software",            // sub_category enum
-  "billed_to": "Amex Platinum",      // card/account that pays (UI label: "Subsidized by")
-  "subsidized_amount": null,         // optional; partial subsidy in $. If null and billed_to is set, full amount is assumed covered.
+  "subsidized_by": "Amex Platinum",  // what OFFSETS the cost (a card credit, an employer reimbursement).
+                                     //   NOT "which card is charged" — that is funding, a different fact.
+                                     //   Was named `billed_to`; still read as a fallback. See note below.
+  "subsidized_amount": null,         // optional; partial subsidy in $. If null and subsidized_by is set, full amount is assumed covered.
   "amount": 10.87,
   "frequency": "monthly",
   "next_renewal": "2026-06-06",      // for status "non_renewing" this is the END date (access ends, no charge) — never rolled forward
@@ -206,6 +247,24 @@ One per period per perk, tracking status.
   "notes": ""
 }
 ```
+
+### `subsidized_by` vs funding (renamed from `billed_to`)
+
+`billed_to` conflated two different facts: *which instrument is charged* and *who ultimately
+eats the cost*. The field name said the former; the UI label ("Subsidized by"), the
+`subsidized_amount` pairing and all of the Net-ROI math meant the latter. The ambiguity was not
+theoretical — demo data was filled with card names (`"Chase Sapphire Reserve"`, `"Amex Gold"`),
+which made four of five sample subscriptions render as fully covered at `$0/mo` and invented
+~$100/mo of subsidy that did not exist.
+
+Renamed to **`subsidized_by`**, which is what it always meant. `subsidySource(sub)` in derive.js
+is the single reader and falls back to `billed_to`, so data written before the rename keeps
+working; saving a subscription drops the old key.
+
+**Subscriptions intentionally have no `funded_by`.** Which card is charged does not affect any
+current total — subscriptions are a separate array and never entered the Bills cash-out figure, so
+a card-charged subscription is already counted exactly once inside its card's statement-payment
+row. Adding the field would only matter for a cross-tab cash-out view, which does not exist yet.
 
 ## `Grant` (RSU/ESPP parent)
 

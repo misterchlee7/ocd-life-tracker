@@ -6,7 +6,7 @@ import {
   icon, pageHeaderHTML,
 } from '../core/ui.js';
 import { periodFor, todayISO, shortDate, daysFromToday, nextOccurrence, FREQUENCIES } from '../core/dates.js';
-import { paymentFor, yearProgress, rotation, needsConfirm, statusForRow, billStatusDisplay, tallyMonthMatches } from '../core/derive.js';
+import { paymentFor, yearProgress, rotation, needsConfirm, statusForRow, billStatusDisplay, tallyMonthMatches, countsAsCashOut } from '../core/derive.js';
 import { schedulePending, recordPaid, recordSkip, setPaidAmount, markCardUsed, clearPayment } from '../core/actions.js';
 import {
   escapeHTML as escape, escapeAttr,
@@ -162,10 +162,22 @@ function rewardsCardValueHTML(rewardsByUnit) {
   return `<div class="rewards-stack">${lines.join('')}</div>`;
 }
 
+// A bill charged to a credit card is already inside that card's statement-payment
+// row, so it sits outside the cash-out headline. Surface it as a muted line rather
+// than silently dropping it, so an excluded amount is always visible and explicable.
+function cardedLineHTML(amt) {
+  if (!(amt > 0)) return '';
+  return `<div class="sub carded-note">+${fmtMoneyShort(amt)} on cards</div>`;
+}
+
 function summaryHTML(data) {
   const filtered = data.bills.filter(b => !b.archived);
+  // pendingMonth/paidMonth are CASH OUT only — amounts charged to a credit card are
+  // already inside that card's own statement-payment row, so counting them here too
+  // would double count. They are tracked separately and shown as a muted line.
   let pendingMonth = 0, pendingByWho = { chang: 0, kiju: 0, joint: 0 };
   let paidMonth = 0, paidByWho = { chang: 0, kiju: 0, joint: 0 };
+  let pendingCarded = 0, paidCarded = 0;
   let needsConfirmCount = 0, needsConfirmAmt = 0;
   const rewardsByUnit = {};
   let ccCount = 0;
@@ -175,12 +187,20 @@ function summaryHTML(data) {
     const { status, payment } = statusForRow(data, b, ui.month);
     if (payment && payment.pending_amount > 0 && status !== 'paid' && status !== 'skipped' &&
         tallyMonthMatches(data, b, ui.month)) {
-      pendingMonth += payment.pending_amount;
-      pendingByWho[b.who] = (pendingByWho[b.who] || 0) + payment.pending_amount;
+      if (countsAsCashOut(b)) {
+        pendingMonth += payment.pending_amount;
+        pendingByWho[b.who] = (pendingByWho[b.who] || 0) + payment.pending_amount;
+      } else {
+        pendingCarded += payment.pending_amount;
+      }
     }
     if (status === 'paid' && payment?.paid_amount != null && tallyMonthMatches(data, b, ui.month)) {
-      paidMonth += payment.paid_amount;
-      paidByWho[b.who] = (paidByWho[b.who] || 0) + payment.paid_amount;
+      if (countsAsCashOut(b)) {
+        paidMonth += payment.paid_amount;
+        paidByWho[b.who] = (paidByWho[b.who] || 0) + payment.paid_amount;
+      } else {
+        paidCarded += payment.paid_amount;
+      }
     }
     if (status === 'needs_confirm') {
       needsConfirmCount++;
@@ -232,11 +252,13 @@ function summaryHTML(data) {
         <div class="label">${monthScopeLabel('Pending')}</div>
         <div class="value">${fmtMoney(pendingMonth)}</div>
         <div class="sub">${pendingWhoSub || '&nbsp;'}</div>
+        ${cardedLineHTML(pendingCarded)}
       </div>
       <div class="card clickable-card" data-breakdown="paid">
         <div class="label">${monthScopeLabel('Paid')}</div>
         <div class="value">${fmtMoney(paidMonth)}</div>
         <div class="sub">${paidSub}</div>
+        ${cardedLineHTML(paidCarded)}
         ${paidVsPending}
       </div>
       <div class="card">
@@ -492,15 +514,21 @@ function tableHTML(data) {
       dividerInserted = true;
     }
     const { status, payment, period } = statusForRow(data, b, ui.month);
-    // Payment cell: shows paid_amount (green) when paid, pending_amount otherwise
+    // Payment cell: shows paid_amount (green) when paid, pending_amount otherwise.
+    // Carded bills get a muted "on card" marker — they are excluded from the cash-out
+    // summary totals, and the marker is what makes that visible on the row itself.
+    // Muted text, not a pill: the status pill stays the only pill in a bills row.
+    const cardedMark = countsAsCashOut(b)
+      ? ''
+      : `<div class="funded-card-note" title="Charged to a credit card — already inside that card's statement payment, so it is not counted in the cash-out totals">on card</div>`;
     const paymentCell = (() => {
       if (status === 'paid' && payment?.paid_amount != null) {
-        return `<td class="num center tight paid-amt" data-sort="${payment.paid_amount}">${fmtMoney(payment.paid_amount)}</td>`;
+        return `<td class="num center tight paid-amt" data-sort="${payment.paid_amount}">${fmtMoney(payment.paid_amount)}${cardedMark}</td>`;
       }
       if (payment?.pending_amount != null) {
-        return `<td class="num center tight" data-sort="${payment.pending_amount}">${fmtMoney(payment.pending_amount)}</td>`;
+        return `<td class="num center tight" data-sort="${payment.pending_amount}">${fmtMoney(payment.pending_amount)}${cardedMark}</td>`;
       }
-      return `<td class="num center tight muted" data-sort="-1">—</td>`;
+      return `<td class="num center tight muted" data-sort="-1">—${cardedMark}</td>`;
     })();
     const rewardsEditable = b.type === 'cc' || !!b.cc;
     const rewardsFmt = fmtRewards(b);
@@ -968,7 +996,7 @@ function showBreakdownModal(data, type) {
       const { status, payment } = statusForRow(data, b, ui.month);
       if (payment && payment.pending_amount > 0 && status !== 'paid' && status !== 'skipped' &&
           tallyMonthMatches(data, b, ui.month)) {
-        items.push({ name: `${b.brand ? b.brand + ' ' : ''}${b.name}`, amount: payment.pending_amount, who: b.who });
+        items.push({ name: `${b.brand ? b.brand + ' ' : ''}${b.name}`, amount: payment.pending_amount, who: b.who, carded: !countsAsCashOut(b) });
       }
     }
     items.sort((a, b) => b.amount - a.amount);
@@ -976,22 +1004,44 @@ function showBreakdownModal(data, type) {
     for (const b of filtered) {
       const { status, payment } = statusForRow(data, b, ui.month);
       if (status === 'paid' && payment?.paid_amount != null && tallyMonthMatches(data, b, ui.month)) {
-        items.push({ name: `${b.brand ? b.brand + ' ' : ''}${b.name}`, amount: payment.paid_amount, who: b.who });
+        items.push({ name: `${b.brand ? b.brand + ' ' : ''}${b.name}`, amount: payment.paid_amount, who: b.who, carded: !countsAsCashOut(b) });
       }
     }
     items.sort((a, b) => b.amount - a.amount);
   }
 
-  const total = items.reduce((s, i) => s + i.amount, 0);
+  const cashItems = items.filter(i => !i.carded);
+  const cardedItems = items.filter(i => i.carded);
+  const total = cashItems.reduce((s, i) => s + i.amount, 0);
+  const cardedTotal = cardedItems.reduce((s, i) => s + i.amount, 0);
   const title = monthScopeLabel(type === 'pending' ? 'Pending' : 'Paid');
   const monthLabel = new Date(ui.month + '-02').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
-  const rows = items.length
-    ? items.map(i => `
+  const rowHTML = i => `
         <div class="breakdown-row">
           <span class="breakdown-name">${i.name}</span>
           <span class="breakdown-amount">${fmtMoney(i.amount)}</span>
-        </div>`).join('')
+        </div>`;
+
+  // Carded rows are excluded from the total (they live inside a card's statement
+  // payment) but still listed, so the modal explains the headline rather than
+  // leaving a silent gap between it and the rows.
+  const cardedGroup = cardedItems.length
+    ? `<div class="breakdown-group">
+          <div class="breakdown-row breakdown-group-hdr">
+            <span class="breakdown-name breakdown-name-plain">On cards — not in total</span>
+            <span class="breakdown-amount">${fmtMoney(cardedTotal)}</span>
+          </div>
+          ${cardedItems.map(i => `
+            <div class="breakdown-row breakdown-subrow">
+              <span class="breakdown-name">${i.name}</span>
+              <span class="breakdown-amount">${fmtMoney(i.amount)}</span>
+            </div>`).join('')}
+        </div>`
+    : '';
+
+  const rows = (cashItems.length || cardedItems.length)
+    ? cashItems.map(rowHTML).join('') + cardedGroup
     : `<div class="breakdown-empty">No bills to show.</div>`;
 
   const backdrop = document.createElement('div');
@@ -1121,7 +1171,7 @@ function openBillForm(existing) {
   const b = existing || {
     brand: '', name: '', who: 'chang', type: 'cc', frequency: 'monthly',
     day: 1, amount: null, variable: true, notes: '',
-    cc: null,
+    funded_by: 'cash', cc: null,
   };
   const cc = b.cc || {};
   const apr = cc.apr_zero || {};
@@ -1160,6 +1210,12 @@ function openBillForm(existing) {
         </label>
         <label class="field"><span>Amount (leave blank for variable)</span>
           <input id="f-amount" type="number" step="0.01" value="${b.amount ?? ''}" />
+        </label>
+        <label class="field"><span>Paid from</span>
+          <select id="f-funded-by">
+            <option value="cash" ${!b.funded_by || b.funded_by === 'cash' ? 'selected' : ''}>Checking / cash</option>
+            <option value="card" ${b.funded_by && b.funded_by !== 'cash' ? 'selected' : ''}>Credit card</option>
+          </select>
         </label>
         <label class="field"><span>Total balance remaining (optional)</span>
           <input id="f-balance" type="number" step="0.01" value="${b.balance_remaining ?? ''}" />
@@ -1247,6 +1303,7 @@ function openBillForm(existing) {
       variable: amountRaw === '',
       balance_remaining: balanceRaw === '' ? null : parseFloat(balanceRaw),
       due_date: dueDate || null,
+      funded_by: backdrop.querySelector('#f-funded-by').value,
       notes: backdrop.querySelector('#f-notes').value,
       archived: existing?.archived || false,
     };

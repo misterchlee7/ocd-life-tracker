@@ -126,6 +126,24 @@ export function billStatusDisplay(data, bill, status, monthISO) {
   return { key: 'not_due', label: `${BILL_STATUS_LABELS.not_due} · ${MONTH_SHORT[info.dueMonthIdx]}` };
 }
 
+// Whether a bill represents real money leaving an account, rather than an amount
+// that is already contained inside another bill row's total.
+//
+// The Bills page holds two kinds of row: *obligations* ("Verizon wants $90") and
+// *settlements* ("I paid Chase $2,400", itself the aggregate of many obligations).
+// Summing both yields a figure that is neither total expenses nor total cash out.
+// A bill tagged funded_by: "card" sits inside some card's statement payment, so it
+// is excluded here and counted once through that card's row instead.
+//
+// Omitted (or "cash") = terminal: checking/ACH/debit/cash, the money is gone and
+// appears nowhere else. Any other value is treated as carded — forward-compatible
+// with storing a specific CC bill id, which is still "on a card" for this purpose.
+// See docs/data-schema.md → "Funding source + cash-out".
+export function countsAsCashOut(bill) {
+  const f = bill?.funded_by;
+  return !f || f === 'cash';
+}
+
 // Whether a bill's pending/paid amount for its current period should count toward
 // the "Pending/Paid this month" summary tallies for monthISO. Monthly (and
 // one_time/variable, which share the same y-mm period key) bills have a period
@@ -490,16 +508,26 @@ export function subMonthlyCost(sub) {
   return months ? amt / months : amt;
 }
 
+// Who or what offsets a subscription's cost — an Amex streaming credit, an employer
+// reimbursement. NOT "which card is charged": that is funding, a different fact, and
+// conflating the two is what made `billed_to` ambiguous enough to be filled with card
+// names (see docs/data-schema.md → Subscription). `billed_to` is the old name, read
+// here for back-compat with data written before the rename.
+export function subsidySource(sub) {
+  const v = sub?.subsidized_by ?? sub?.billed_to ?? null;
+  return v && String(v).trim() ? v : null;
+}
+
 export function subMonthlyNet(sub) {
   const gross = subMonthlyCost(sub);
-  if (!sub.billed_to) return gross;
+  if (!subsidySource(sub)) return gross;
   const subsidy = sub.subsidized_amount != null ? sub.subsidized_amount : (sub.amount || 0);
   const subsidyMonthly = subMonthlyCost({ ...sub, amount: subsidy });
   return Math.max(0, gross - subsidyMonthly);
 }
 
 export function subMonthlySubsidy(sub) {
-  if (!sub.billed_to) return 0;
+  if (!subsidySource(sub)) return 0;
   const amt = sub.subsidized_amount != null ? sub.subsidized_amount : (sub.amount || 0);
   return subMonthlyCost({ ...sub, amount: amt });
 }

@@ -11,6 +11,7 @@ import {
   dueMonthInfo, billStatusDisplay, tallyMonthMatches, latestSnapshot, applySnapshot,
   snapshotAt, balanceSeries, seriesDelta,
   warrantyStatus, subMonthlyCost, subMonthlyNet, subMonthlySubsidy,
+  countsAsCashOut, subsidySource,
 } from '../js/core/derive.js';
 
 // ---------- periodFor ----------
@@ -692,12 +693,12 @@ test('subMonthlyNet: partial subsidy subtracts correctly', () => {
 });
 
 test('subMonthlyNet: monthly partial subsidy', () => {
-  const sub = { amount: 20, frequency: 'monthly', billed_to: 'Card', subsidized_amount: 8 };
+  const sub = { amount: 20, frequency: 'monthly', subsidized_by: 'Card', subsidized_amount: 8 };
   assert.equal(subMonthlyNet(sub), 12); // 20 - 8
 });
 
 test('subMonthlyNet: over-subsidized floors at 0', () => {
-  const sub = { amount: 50, frequency: 'monthly', billed_to: 'Card', subsidized_amount: 75 };
+  const sub = { amount: 50, frequency: 'monthly', subsidized_by: 'Card', subsidized_amount: 75 };
   assert.equal(subMonthlyNet(sub), 0);
 });
 
@@ -707,21 +708,85 @@ test('subMonthlySubsidy: no billed_to returns 0', () => {
 });
 
 test('subMonthlySubsidy: fully subsidized returns full monthly cost', () => {
-  const sub = { amount: 120, frequency: 'annual', billed_to: 'Perk', subsidized_amount: null };
+  const sub = { amount: 120, frequency: 'annual', subsidized_by: 'Perk', subsidized_amount: null };
   assert.equal(subMonthlySubsidy(sub), 10); // 120 / 12
 });
 
 test('subMonthlySubsidy: partial subsidy returns subsidy monthly', () => {
-  const sub = { amount: 120, frequency: 'annual', billed_to: 'Perk', subsidized_amount: 60 };
+  const sub = { amount: 120, frequency: 'annual', subsidized_by: 'Perk', subsidized_amount: 60 };
   assert.equal(subMonthlySubsidy(sub), 5); // 60 / 12
 });
 
 test('subMonthlyNet + subMonthlySubsidy = subMonthlyCost for valid subsidies', () => {
   for (const freq of ['monthly', 'quarterly', 'annual', 'biennial']) {
-    const sub = { amount: 240, frequency: freq, billed_to: 'Card', subsidized_amount: 100 };
+    const sub = { amount: 240, frequency: freq, subsidized_by: 'Card', subsidized_amount: 100 };
     const net = subMonthlyNet(sub);
     const subsidy = subMonthlySubsidy(sub);
     const gross = subMonthlyCost(sub);
     assert.ok(Math.abs(net + subsidy - gross) < 1e-10, `${freq}: net + subsidy should equal gross`);
   }
+});
+
+// ---------- countsAsCashOut (funding source / double-count guard) ----------
+
+test('countsAsCashOut: omitted funded_by counts (back-compat with existing data)', () => {
+  assert.equal(countsAsCashOut({ name: 'Mortgage' }), true);
+});
+
+test('countsAsCashOut: explicit "cash" counts', () => {
+  assert.equal(countsAsCashOut({ funded_by: 'cash' }), true);
+});
+
+test('countsAsCashOut: "card" does not count — it sits inside a card statement row', () => {
+  assert.equal(countsAsCashOut({ funded_by: 'card' }), false);
+});
+
+test('countsAsCashOut: a future per-card bill id is still treated as carded', () => {
+  // Forward compatibility: "unrecognized value = a CC bill id", which is still
+  // on a card for cash-out purposes, so it must stay excluded.
+  assert.equal(countsAsCashOut({ funded_by: 'k3j9z2qx' }), false);
+});
+
+test('countsAsCashOut: tolerates null/undefined bill', () => {
+  assert.equal(countsAsCashOut(null), true);
+  assert.equal(countsAsCashOut(undefined), true);
+});
+
+test('countsAsCashOut: empty string funded_by counts as cash', () => {
+  // The bill form writes a select value; an empty string must not silently
+  // read as carded and drop money out of the totals.
+  assert.equal(countsAsCashOut({ funded_by: '' }), true);
+});
+
+// ---------- subsidySource (billed_to → subsidized_by rename) ----------
+
+test('subsidySource: reads the new field', () => {
+  assert.equal(subsidySource({ subsidized_by: 'Amex credit' }), 'Amex credit');
+});
+
+test('subsidySource: falls back to legacy billed_to for pre-rename data', () => {
+  assert.equal(subsidySource({ billed_to: 'Amex credit' }), 'Amex credit');
+});
+
+test('subsidySource: new field wins over the legacy one', () => {
+  assert.equal(subsidySource({ subsidized_by: 'new', billed_to: 'old' }), 'new');
+});
+
+test('subsidySource: blank/absent is no subsidy', () => {
+  assert.equal(subsidySource({}), null);
+  assert.equal(subsidySource({ subsidized_by: '' }), null);
+  assert.equal(subsidySource({ subsidized_by: '   ' }), null);
+  assert.equal(subsidySource({ billed_to: null }), null);
+  assert.equal(subsidySource(null), null);
+});
+
+test('subMonthlySubsidy: legacy billed_to data still computes a subsidy', () => {
+  // Back-compat guard: renaming the field must not silently zero out the Net ROI
+  // math for subscriptions saved before the rename.
+  assert.equal(subMonthlySubsidy({ amount: 120, frequency: 'annual', billed_to: 'Perk' }), 10);
+});
+
+test('subMonthlySubsidy: a subscription with no subsidy source is not subsidized', () => {
+  assert.equal(subMonthlySubsidy({ amount: 22.99, frequency: 'monthly' }), 0);
+  assert.equal(subMonthlyNet({ amount: 22.99, frequency: 'monthly' }), 22.99);
 });

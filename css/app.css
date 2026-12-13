@@ -203,6 +203,19 @@ nav.tabs a.tab-drop-after  { box-shadow: inset -3px 0 0 var(--accent); }
   text-transform: uppercase; letter-spacing: 0.05em; margin-left: 6px;
 }
 
+/* Funding source markers. A bill charged to a credit card is already inside that
+   card's statement-payment row, so it is excluded from the cash-out summary totals;
+   these two muted markers are what make that exclusion visible — on the row, and on
+   the summary card. Muted text rather than a pill, so the status pill stays the only
+   pill in a bills row. */
+.funded-card-note {
+  font-size: 10px; font-weight: 600; color: var(--text-faint);
+  text-transform: uppercase; letter-spacing: 0.05em; margin-top: 1px;
+}
+.carded-note {
+  margin-top: 2px; font-size: 11px; opacity: 0.75;
+}
+
 /* ---------- status pills ---------- */
 .status {
   display: inline-flex; align-items: center; gap: 4px;
@@ -345,6 +358,8 @@ th.sorted .sort-icon { color: var(--accent); }
 .breakdown-empty { padding: 16px 12px; font-size: 13px; color: var(--text-muted); text-align: center; }
 .breakdown-group-hdr { background: var(--th-bg); font-weight: 650; }
 .breakdown-group-hdr .breakdown-name { text-transform: capitalize; }
+/* capitalize suits reward-unit names ("dollars"); a sentence header must opt out */
+.breakdown-group-hdr .breakdown-name.breakdown-name-plain { text-transform: none; }
 .breakdown-subrow { padding-left: 22px; }
 .breakdown-subrow .breakdown-name, .breakdown-subrow .breakdown-amount { color: var(--text-muted); font-weight: 400; font-size: 13px; }
 .breakdown-total {
