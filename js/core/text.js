@@ -32,7 +32,6 @@ export const BILL_STATUS_LABELS = {
   scheduled: 'Scheduled',
   needs_confirm: 'Needs confirm',
   paid: 'Paid',
-  auto: 'Auto',
   skipped: 'Skipped',
   // display-only keys (never stored) — non-monthly unpaid remap, see derive.js billStatusDisplay
   due: 'Due',

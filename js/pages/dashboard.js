@@ -218,7 +218,6 @@ function vestingPanel({ upcomingVesting }) {
 // ── Bills due this week panel ─────────────────────────────────────────────────
 const STATUS_PILL = {
   paid:          ['var(--s-paid-bg)',  'var(--s-paid-fg)',  '✓ paid'],
-  auto:          ['var(--s-auto-bg)',  'var(--s-auto-fg)',  'auto'],
   scheduled:     ['var(--s-sched-bg)', 'var(--s-sched-fg)', 'scheduled'],
   needs_confirm: ['var(--s-need-bg)',  'var(--s-need-fg)',  'confirm?'],
   skipped:       ['var(--s-skip-bg)',  'var(--s-skip-fg)',  'skipped'],

@@ -93,3 +93,18 @@ export function markCardUsed(d, billId) {
 export function clearPayment(d, billId, period) {
   d.payments = d.payments.filter(p => !(p.bill_id === billId && p.period === period));
 }
+
+// Create a bill, or update one by merging the form's fields onto the stored
+// record. The merge matters: the bill form exposes only a subset of the schema,
+// so a bare `d.bills[idx] = formFields` silently destroyed every field it does
+// not render — notably `next_due_date`, the non-monthly phase override read by
+// nextDueDateForBill() in bills.js. Fields the form DOES expose still win, even
+// when they clear to null, because they are present (as null) in `fields`.
+export function upsertBill(d, fields, existingId) {
+  if (existingId) {
+    const idx = d.bills.findIndex(x => x.id === existingId);
+    if (idx >= 0) d.bills[idx] = { ...d.bills[idx], ...fields };
+    return;
+  }
+  d.bills.push({ ...fields, id: fields.id || uid() });
+}

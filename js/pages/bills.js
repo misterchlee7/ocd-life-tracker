@@ -7,7 +7,7 @@ import {
 } from '../core/ui.js';
 import { periodFor, todayISO, shortDate, daysFromToday, nextOccurrence, FREQUENCIES } from '../core/dates.js';
 import { paymentFor, yearProgress, rotation, needsConfirm, statusForRow, billStatusDisplay, tallyMonthMatches, countsAsCashOut } from '../core/derive.js';
-import { schedulePending, recordPaid, recordSkip, setPaidAmount, markCardUsed, clearPayment } from '../core/actions.js';
+import { schedulePending, recordPaid, recordSkip, setPaidAmount, markCardUsed, clearPayment, upsertBill } from '../core/actions.js';
 import {
   escapeHTML as escape, escapeAttr,
   BILL_STATUS_LABELS as STATUS_LABELS, BILL_TYPES, BILL_TYPE_LABELS, FREQ_LABELS,
@@ -287,7 +287,7 @@ function filtersHTML() {
   const typeOptions = ['all', ...BILL_TYPES].map(t =>
     `<option value="${t}" ${ui.type === t ? 'selected' : ''}>${t === 'all' ? 'All types' : BILL_TYPE_LABELS[t]}</option>`
   ).join('');
-  const statusOptions = ['all', 'unpaid', 'scheduled', 'needs_confirm', 'paid', 'auto', 'skipped'].map(s =>
+  const statusOptions = ['all', 'unpaid', 'scheduled', 'needs_confirm', 'paid', 'skipped'].map(s =>
     `<option value="${s}" ${ui.status === s ? 'selected' : ''}>${s === 'all' ? 'All statuses' : STATUS_LABELS[s]}</option>`
   ).join('');
 
@@ -1292,7 +1292,9 @@ function openBillForm(existing) {
     const aprMonthsRaw = backdrop.querySelector('#f-apr-months').value;
     const aprBalRaw = backdrop.querySelector('#f-apr-bal').value;
 
-    const newBill = {
+    // Only the fields this form exposes. Merged onto the stored bill by
+    // upsertBill() so unexposed schema fields (next_due_date) survive an edit.
+    const fields = {
       id: existing?.id || uid(),
       brand, name,
       who: backdrop.querySelector('#f-who').value,
@@ -1310,28 +1312,23 @@ function openBillForm(existing) {
 
     const hasCC = lastUsed || creditLimitRaw !== '' || rewardsRaw !== '' || aprDate || aprMonthsRaw !== '' || aprBalRaw !== '';
     if (hasCC || existing?.cc) {
-      newBill.cc = {};
-      if (lastUsed) newBill.cc.last_used = lastUsed;
-      if (creditLimitRaw !== '') newBill.cc.credit_limit = parseFloat(creditLimitRaw);
+      fields.cc = {};
+      if (lastUsed) fields.cc.last_used = lastUsed;
+      if (creditLimitRaw !== '') fields.cc.credit_limit = parseFloat(creditLimitRaw);
       if (rewardsRaw !== '') {
-        newBill.cc.rewards_balance = parseFloat(rewardsRaw);
-        newBill.cc.rewards_unit = rewardsUnit.trim() || 'dollars';
+        fields.cc.rewards_balance = parseFloat(rewardsRaw);
+        fields.cc.rewards_unit = rewardsUnit.trim() || 'dollars';
       }
       if (aprDate || aprMonthsRaw !== '' || aprBalRaw !== '') {
-        newBill.cc.apr_zero = {};
-        if (aprDate) newBill.cc.apr_zero.expires_date = aprDate;
-        if (aprMonthsRaw !== '') newBill.cc.apr_zero.months_left = parseInt(aprMonthsRaw, 10);
-        if (aprBalRaw !== '') newBill.cc.apr_zero.balance_remaining = parseFloat(aprBalRaw);
+        fields.cc.apr_zero = {};
+        if (aprDate) fields.cc.apr_zero.expires_date = aprDate;
+        if (aprMonthsRaw !== '') fields.cc.apr_zero.months_left = parseInt(aprMonthsRaw, 10);
+        if (aprBalRaw !== '') fields.cc.apr_zero.balance_remaining = parseFloat(aprBalRaw);
       }
     }
 
     state.mutate(d => {
-      if (isEdit) {
-        const idx = d.bills.findIndex(x => x.id === existing.id);
-        if (idx >= 0) d.bills[idx] = newBill;
-      } else {
-        d.bills.push(newBill);
-      }
+      upsertBill(d, fields, isEdit ? existing.id : null);
     }, isEdit ? `edit bill: ${brand} — ${name}` : `add bill: ${brand} — ${name}`);
 
     backdrop.remove();

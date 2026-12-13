@@ -64,7 +64,7 @@ enrolls it in the daily price fetch.
 who:        "chang" | "kiju" | "joint"
 frequency:  "monthly" | "bimonthly" | "quarterly" | "biannual" | "semi_annual" | "annual" | "biennial" | "triennial" | "quinquennial" | "one_time" | "variable"
 bill_type:  "cc" | "loan" | "utility" | "insurance" | "tax" | "fee" | "investment" | "gift" | "other"
-bill_status (per-period): "unpaid" | "scheduled" | "needs_confirm" | "paid" | "auto" | "skipped"
+bill_status (per-period): "unpaid" | "scheduled" | "needs_confirm" | "paid" | "skipped"
 perk_status (per-period): "available" | "claimed" | "skipped" | "expired"
 sub_status: "active" | "trial" | "paused" | "non_renewing" | "cancelled"
 sub_category: "entertainment" | "software" | "shopping_delivery" | "finance" | "security" | "auto" | "other"
@@ -111,7 +111,6 @@ Represents a recurring bill or credit card. One row per bill. Payment history li
   "balance_remaining": 47200.00,     // optional; total outstanding balance (e.g. loan principal left); updated manually
   "variable": false,                 // true for CCs where amount fluctuates
   "next_due_date": "2026-05-01",     // optional override for non-monthly bills; otherwise derived
-  "auto_pay": false,
   "archived": false,
   "funded_by": "card",            // optional. "card" = this bill is charged to a credit card that is
                                   //   itself tracked as a bill row here, so its amount is already inside

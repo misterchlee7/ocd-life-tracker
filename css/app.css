@@ -28,6 +28,7 @@
   --s-need-bg:   light-dark(#fff1d6, #3a2f14); --s-need-fg:   light-dark(#a4670c, #d9a94f);
   --s-need-border: light-dark(#f1c271, #6b5418);
   --s-paid-bg:   light-dark(#deeeda, #1e3320); --s-paid-fg:   light-dark(#2e6b2e, #7bc088);
+  /* purple pair: no longer a bill status (the "auto" status was dead) — kept for .kind-trial */
   --s-auto-bg:   light-dark(#ede6f7, #2c2140); --s-auto-fg:   light-dark(#6c3fb0, #b295e0);
   --s-skip-bg:   light-dark(#f0f0f2, #2a2a30); --s-skip-fg:   light-dark(#7a7a82, #9a9aa3);
 
@@ -227,7 +228,6 @@ nav.tabs a.tab-drop-after  { box-shadow: inset -3px 0 0 var(--accent); }
 .status.s-scheduled { background: var(--s-sched-bg); color: var(--s-sched-fg); }
 .status.s-needs_confirm { background: var(--s-need-bg); color: var(--s-need-fg); border-color: var(--s-need-border); }
 .status.s-paid { background: var(--s-paid-bg); color: var(--s-paid-fg); }
-.status.s-auto { background: var(--s-auto-bg); color: var(--s-auto-fg); }
 .status.s-skipped { background: var(--s-skip-bg); color: var(--s-skip-fg); }
 /* display-only remaps of unpaid for non-monthly bills (derive.js billStatusDisplay) */
 .status.s-not_due { background: var(--teal-bg); color: var(--teal-fg); }

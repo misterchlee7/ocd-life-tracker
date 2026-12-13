@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   periodFor, nextOccurrence, daysBetween, occurrencesPerYear, monthsPerCycle, todayISO,
 } from '../js/core/dates.js';
+import { upsertBill } from '../js/core/actions.js';
 import {
   yearProgress, statusForRow, cadenceAnchorMonth, rotation, getAttentionItems,
   dueMonthInfo, billStatusDisplay, tallyMonthMatches, latestSnapshot, applySnapshot,
@@ -789,4 +790,57 @@ test('subMonthlySubsidy: legacy billed_to data still computes a subsidy', () => 
 test('subMonthlySubsidy: a subscription with no subsidy source is not subsidized', () => {
   assert.equal(subMonthlySubsidy({ amount: 22.99, frequency: 'monthly' }), 0);
   assert.equal(subMonthlyNet({ amount: 22.99, frequency: 'monthly' }), 22.99);
+});
+
+// ---------- upsertBill ----------
+// Regression: the bill form lists only the fields it renders, so replacing the
+// record outright used to destroy next_due_date (the non-monthly phase override
+// read by nextDueDateForBill in bills.js) on every unrelated edit.
+
+test('upsertBill: edit preserves fields the form does not expose', () => {
+  const d = { bills: [{
+    id: 'b1', brand: 'State Farm', name: 'Auto insurance', who: 'joint',
+    type: 'insurance', frequency: 'semi_annual', day: 15, amount: 840,
+    variable: false, next_due_date: '2026-05-15', notes: '',
+  }] };
+  // user only fixed a typo in the name; the form round-trips its own fields
+  upsertBill(d, {
+    id: 'b1', brand: 'State Farm', name: 'Auto Insurance', who: 'joint',
+    type: 'insurance', frequency: 'semi_annual', day: 15, amount: 840,
+    variable: false, balance_remaining: null, due_date: null, notes: '',
+    archived: false,
+  }, 'b1');
+
+  assert.equal(d.bills.length, 1);
+  assert.equal(d.bills[0].name, 'Auto Insurance');
+  assert.equal(d.bills[0].next_due_date, '2026-05-15');
+});
+
+test('upsertBill: edit still clears fields the form DOES expose', () => {
+  const d = { bills: [{ id: 'b1', name: 'Rent', due_date: '2026-11-01', balance_remaining: 500, amount: 100, variable: false }] };
+  upsertBill(d, { id: 'b1', name: 'Rent', due_date: null, balance_remaining: null, amount: null, variable: true }, 'b1');
+  assert.equal(d.bills[0].due_date, null);
+  assert.equal(d.bills[0].balance_remaining, null);
+  assert.equal(d.bills[0].amount, null);
+  assert.equal(d.bills[0].variable, true);
+});
+
+test('upsertBill: edit replaces the cc sub-object wholesale', () => {
+  const d = { bills: [{ id: 'b1', name: 'Freedom', cc: { last_used: '2026-01-02', credit_limit: 9000 } }] };
+  upsertBill(d, { id: 'b1', name: 'Freedom', cc: { last_used: '2026-03-04' } }, 'b1');
+  assert.deepEqual(d.bills[0].cc, { last_used: '2026-03-04' });
+});
+
+test('upsertBill: add pushes a new bill and mints an id when absent', () => {
+  const d = { bills: [{ id: 'b1', name: 'Rent' }] };
+  upsertBill(d, { name: 'Water', who: 'joint' }, null);
+  assert.equal(d.bills.length, 2);
+  assert.equal(d.bills[1].name, 'Water');
+  assert.ok(d.bills[1].id);
+});
+
+test('upsertBill: unknown id is a no-op, never an append', () => {
+  const d = { bills: [{ id: 'b1', name: 'Rent' }] };
+  upsertBill(d, { id: 'gone', name: 'Ghost' }, 'gone');
+  assert.deepEqual(d.bills, [{ id: 'b1', name: 'Rent' }]);
 });
