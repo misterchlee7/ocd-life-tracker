@@ -110,7 +110,9 @@ Represents a recurring bill or credit card. One row per bill. Payment history li
   "monthly_amount": 3077.99,         // LEGACY — no longer shown or editable in UI; safe to leave in existing data, never read
   "balance_remaining": 47200.00,     // optional; total outstanding balance (e.g. loan principal left); updated manually
   "variable": false,                 // true for CCs where amount fluctuates
-  "next_due_date": "2026-05-01",     // optional override for non-monthly bills; otherwise derived
+  "next_due_date": "2026-05-01",     // optional override for non-monthly bills; otherwise derived.
+                                     //   Read by bills.js nextDueDateForBill() only when the bill has
+                                     //   no payment history. Not exposed in the bill form.
   "archived": false,
   "funded_by": "card",            // optional. "card" = this bill is charged to a credit card that is
                                   //   itself tracked as a bill row here, so its amount is already inside
@@ -118,7 +120,11 @@ Represents a recurring bill or credit card. One row per bill. Payment history li
                                   //   avoid double counting. Omitted/"cash" = paid directly from
                                   //   cash/checking/ACH, i.e. real money leaving an account. See
                                   //   "Funding source + cash-out" below.
-  "due_date": "2026-11-01",       // optional one-time due date shown as a badge under the bill name
+  "due_date": "2026-11-01",       // optional hard deadline, shown as a badge under the bill name on
+                                  //   MONTHLY bills only. Never feeds the cadence: the due/not-due pill
+                                  //   and next-occurrence math anchor on payment history
+                                  //   (cadenceAnchorMonth), since the month you pay and the month the
+                                  //   deadline falls in legitimately differ.
   "notes": "",
 
   // CC-specific (optional)

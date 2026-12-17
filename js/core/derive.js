@@ -77,15 +77,29 @@ export function statusForRow(data, bill, monthISO) {
   return { status, payment: p, period };
 }
 
+// Month index (0–11) of an ISO date, or null if it isn't one.
+function monthIdx(iso) {
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}/.test(iso)) return null;
+  const m = Number(iso.slice(5, 7)) - 1;
+  return (m >= 0 && m <= 11) ? m : null;
+}
+
 // Month index (0–11) that a non-monthly bill's cadence lands on, derived from
-// its most recent payment record. Returns null when unknown (no payments yet)
-// or irrelevant (monthly bills). Used to phase-align nextOccurrence().
+// its most recent payment record (scheduled_date first, else paid_date).
+// Returns null when unknown (no payments yet) or irrelevant (monthly bills).
+// Used to phase-align nextOccurrence() and the due/not-due pill.
+//
+// Deliberately NOT bill.due_date: that field is the hard deadline (property tax
+// "due Jan 1"), while the cadence is when the money actually moves (every
+// December). The two legitimately sit in different months, and everything built
+// on this anchor — the pill, the month tallies, the dashboard's next occurrence
+// — tracks the cadence, not the deadline. The flip side: a payment record whose
+// dates are wrong (a backfill logged under the wrong month) silently moves the
+// whole cadence, so fix the record's dates rather than reaching for due_date.
 export function cadenceAnchorMonth(data, bill) {
   if (!bill.frequency || bill.frequency === 'monthly') return null;
   const latest = paymentsFor(data, bill.id).find(p => p.scheduled_date || p.paid_date);
-  const dateISO = latest?.scheduled_date || latest?.paid_date;
-  if (!dateISO) return null;
-  return Number(dateISO.slice(5, 7)) - 1;
+  return monthIdx(latest?.scheduled_date || latest?.paid_date);
 }
 
 // For a non-monthly bill, which month (0–11) its payment lands on within the

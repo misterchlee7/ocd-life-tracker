@@ -275,6 +275,31 @@ test('cadenceAnchorMonth: skips dateless records to find the latest usable one',
   ), null);
 });
 
+test('cadenceAnchorMonth: annual bill paid in December stays a December bill', () => {
+  // Property tax: county deadline Jan 1, but the money moves every December.
+  // The deadline must not pull the cadence into January.
+  const data = {
+    payments: [{
+      bill_id: 'b1', period: '2026', status: 'paid',
+      scheduled_date: '2026-12-01', paid_date: '2026-12-16',
+    }],
+  };
+  const bill = { id: 'b1', frequency: 'annual', day: 1, due_date: '2027-01-01' };
+  assert.equal(cadenceAnchorMonth(data, bill), 11); // December
+  assert.deepEqual(billStatusDisplay(data, bill, 'unpaid', '2027-01'), { key: 'not_due', label: 'Not due · Dec' });
+  assert.deepEqual(billStatusDisplay(data, bill, 'unpaid', '2027-11'), { key: 'not_due', label: 'Not due · Dec' });
+  assert.deepEqual(billStatusDisplay(data, bill, 'unpaid', '2027-12'), { key: 'due', label: 'Due' });
+  assert.equal(tallyMonthMatches(data, bill, '2027-12'), true);
+  assert.equal(tallyMonthMatches(data, bill, '2027-01'), false);
+});
+
+test('cadenceAnchorMonth: ignores unusable dates on the latest record', () => {
+  const data = {
+    payments: [{ bill_id: 'b1', period: '2026-Q2', status: 'paid', paid_date: 'soon' }],
+  };
+  assert.equal(cadenceAnchorMonth(data, { id: 'b1', frequency: 'quarterly' }), null);
+});
+
 // ---------- derive: dueMonthInfo ----------
 
 test('dueMonthInfo: null for monthly / one_time / variable', () => {
